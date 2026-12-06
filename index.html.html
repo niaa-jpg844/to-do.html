@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>To do</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
+<style>
+:root{
+  --bg:#F7EFEE; --surface:#FFFFFF; --ink:#2B1013; --muted:#7A5E61; --line:#E8D5D6;
+  --accent:#8B1A24; --accent-ink:#FFFFFF; --focus:#D9822B; --empty:#EBDADB; --danger:#8B1A24;
+  color-scheme:light;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#1A0A0C; --surface:#2A1114; --ink:#F6E8E8; --muted:#B39598; --line:#43202A;
+    --accent:#D4505B; --accent-ink:#2A0A0D; --focus:#F0A94D; --empty:#43202A; --danger:#FF8F98;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1A0A0C; --surface:#2A1114; --ink:#F6E8E8; --muted:#B39598; --line:#43202A;
+  --accent:#D4505B; --accent-ink:#2A0A0D; --focus:#F0A94D; --empty:#43202A; --danger:#FF8F98;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.45}
+main{max-width:560px;margin:0 auto;padding:28px 16px 64px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:20px}
+h1{margin:0;font-size:2rem;font-weight:800;letter-spacing:-.02em}
+#summary{margin:2px 0 0;color:var(--muted)}
+.icon-btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:8px 12px;font:inherit;cursor:pointer}
+form{display:flex;gap:8px;margin-bottom:16px}
+input[type=text]{flex:1;min-width:0;padding:12px 14px;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px}
+button{font:inherit;cursor:pointer}
+.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:12px;padding:12px 18px;font-weight:600}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.filters{display:flex;gap:6px;margin-bottom:14px}
+.filters button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:6px 14px;font-size:.9rem}
+.filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+li.task{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.check{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid var(--accent);background:transparent;color:var(--accent-ink);font-size:1.1rem;line-height:1}
+.check[aria-pressed="true"]{background:var(--accent)}
+.name{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+li.done .name{color:var(--muted);text-decoration:line-through;font-weight:400}
+.actions{display:flex;align-items:center;gap:6px;font-size:.85rem}
+.link{background:none;border:0;color:var(--muted);padding:6px;text-decoration:underline}
+.link.danger{color:var(--danger)}
+.empty{text-align:center;color:var(--muted);padding:32px 12px;border:1px dashed var(--line);border-radius:16px}
+.bottom{display:flex;justify-content:flex-end;margin-top:12px}
+.note{margin-top:24px;font-size:.8rem;color:var(--muted);text-align:center}
+@media (prefers-reduced-motion:no-preference){.check{transition:background .15s}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>To do</h1>
+      <p id="summary"></p>
+    </div>
+    <button class="icon-btn" id="theme" type="button" aria-label="Switch light or dark theme">Theme</button>
+  </header>
+
+  <form id="add">
+    <input type="text" id="newName" placeholder="New task, e.g. Book dentist" maxlength="120" aria-label="New task" autocomplete="off">
+    <button class="primary" type="submit">Add task</button>
+  </form>
+
+  <div class="filters" id="filters" role="group" aria-label="Filter tasks"></div>
+  <ul id="list"></ul>
+  <div class="bottom" id="bottom"></div>
+  <p class="note">Your tasks are saved in this browser only.</p>
+</main>
+
+<script>
+(function(){
+  var KEY = "todos-v1", THEME = "todos-theme";
+  var tasks = [], filter = "all", confirmId = null;
+
+  function load(){
+    try { var raw = localStorage.getItem(KEY); tasks = raw ? JSON.parse(raw) : []; } catch(e){ tasks = []; }
+    if (!Array.isArray(tasks)) tasks = [];
+  }
+  function save(){ try { localStorage.setItem(KEY, JSON.stringify(tasks)); } catch(e){} }
+
+  function el(tag, cls, text){
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function render(){
+    var list = document.getElementById("list");
+    list.innerHTML = "";
+    var open = tasks.filter(function(t){ return !t.done; }).length;
+    var doneCount = tasks.length - open;
+    document.getElementById("summary").textContent = tasks.length
+      ? open + (open === 1 ? " task left" : " tasks left")
+      : "Nothing to do yet";
+
+    var fl = document.getElementById("filters");
+    fl.innerHTML = "";
+    [["all","All"],["active","Active"],["done","Done"]].forEach(function(f){
+      var b = el("button",null,f[1]); b.type = "button";
+      b.setAttribute("aria-pressed", filter === f[0]);
+      b.onclick = function(){ filter = f[0]; confirmId = null; render(); };
+      fl.appendChild(b);
+    });
+
+    var bottom = document.getElementById("bottom");
+    bottom.innerHTML = "";
+    if (doneCount) {
+      var clear = el("button","link","Clear " + doneCount + " completed"); clear.type = "button";
+      clear.onclick = function(){ tasks = tasks.filter(function(t){ return !t.done; }); confirmId = null; save(); render(); };
+      bottom.appendChild(clear);
+    }
+
+    var shown = tasks.filter(function(t){
+      return filter === "all" || (filter === "active" ? !t.done : t.done);
+    });
+
+    if (!shown.length) {
+      var msg = !tasks.length ? "Add your first task above."
+        : filter === "done" ? "No completed tasks yet." : "Everything is done. Nice work.";
+      list.appendChild(el("li","empty",msg));
+      return;
+    }
+
+    shown.forEach(function(t){
+      var li = el("li","task" + (t.done ? " done" : ""));
+      var check = el("button","check", t.done ? "\u2713" : "");
+      check.type = "button";
+      check.setAttribute("aria-pressed", t.done);
+      check.setAttribute("aria-label", "Mark " + t.name + " as done");
+      check.onclick = function(){ t.done = !t.done; save(); render(); };
+      li.appendChild(check);
+      li.appendChild(el("div","name",t.name));
+
+      var actions = el("div","actions");
+      if (confirmId === t.id) {
+        actions.appendChild(el("span",null,"Delete?"));
+        var yes = el("button","link danger","Delete"); yes.type = "button";
+        yes.onclick = function(){ tasks = tasks.filter(function(x){ return x.id !== t.id; }); confirmId = null; save(); render(); };
+        var no = el("button","link","Keep"); no.type = "button";
+        no.onclick = function(){ confirmId = null; render(); };
+        actions.appendChild(yes); actions.appendChild(no);
+      } else {
+        var del = el("button","link","Delete"); del.type = "button";
+        del.setAttribute("aria-label", "Delete " + t.name);
+        del.onclick = function(){ confirmId = t.id; render(); };
+        actions.appendChild(del);
+      }
+      li.appendChild(actions);
+      list.appendChild(li);
+    });
+  }
+
+  document.getElementById("add").addEventListener("submit", function(e){
+    e.preventDefault();
+    var input = document.getElementById("newName");
+    var name = input.value.trim();
+    if (!name) { input.focus(); return; }
+    tasks.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name: name, done: false });
+    input.value = "";
+    if (filter === "done") filter = "all";
+    save(); render();
+  });
+
+  document.getElementById("theme").addEventListener("click", function(){
+    var root = document.documentElement;
+    var dark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var next = dark ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem(THEME, next); } catch(e){}
+  });
+
+  try { var t = localStorage.getItem(THEME); if (t) document.documentElement.setAttribute("data-theme", t); } catch(e){}
+
+  load(); render();
+})();
+</script>
+</body>
+</html>
