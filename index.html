@@ -40,6 +40,22 @@ input[type=text]{flex:1;min-width:0;padding:12px 14px;font:inherit;color:var(--i
 button{font:inherit;cursor:pointer}
 .primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:12px;padding:12px 18px;font-weight:600}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.stats{display:flex;align-items:center;gap:16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+.ring{flex:none;position:relative;width:72px;height:72px}
+.ring svg{width:72px;height:72px;transform:rotate(-90deg)}
+.ring .track{fill:none;stroke:var(--empty);stroke-width:8}
+.ring .bar{fill:none;stroke:var(--accent);stroke-width:8;stroke-linecap:round;stroke-dasharray:188.5;stroke-dashoffset:188.5}
+.ring.hit .bar{stroke:var(--focus)}
+.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:1.2rem;font-weight:800}
+.goal{flex:1;min-width:0}
+.goal strong{display:block;font-size:1.05rem}
+.goal span{color:var(--muted);font-size:.85rem}
+.stepper{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:.85rem;color:var(--muted)}
+.stepper button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink);line-height:1}
+.streak{text-align:right;line-height:1;flex:none}
+.streak b{display:block;font-size:2rem;font-weight:800;letter-spacing:-.03em}
+.streak span{font-size:.8rem;color:var(--muted)}
+#confetti{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50}
 .filters{display:flex;gap:6px;margin-bottom:14px}
 .filters button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:6px 14px;font-size:.9rem}
 .filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
@@ -73,22 +89,123 @@ li.done .name{color:var(--muted);text-decoration:line-through;font-weight:400}
     <button class="primary" type="submit">Add task</button>
   </form>
 
+  <section class="stats" aria-label="Today's progress">
+    <div class="ring" id="ring">
+      <svg viewBox="0 0 72 72" aria-hidden="true"><circle class="track" cx="36" cy="36" r="30"/><circle class="bar" id="bar" cx="36" cy="36" r="30"/></svg>
+      <b id="ringNum">0</b>
+    </div>
+    <div class="goal">
+      <strong id="goalText">0 of 3 today</strong>
+      <span id="goalSub"></span>
+      <div class="stepper">
+        <span>Daily goal</span>
+        <button type="button" id="goalDown" aria-label="Lower daily goal">−</button>
+        <span id="goalNum" aria-live="polite">3</span>
+        <button type="button" id="goalUp" aria-label="Raise daily goal">+</button>
+      </div>
+    </div>
+    <div class="streak"><b id="streakNum">0</b><span id="streakLbl">day streak</span></div>
+  </section>
+
   <div class="filters" id="filters" role="group" aria-label="Filter tasks"></div>
   <ul id="list"></ul>
   <div class="bottom" id="bottom"></div>
   <p class="note">Your tasks are saved in this browser only.</p>
 </main>
 
+<canvas id="confetti" aria-hidden="true"></canvas>
+
 <script>
 (function(){
   var KEY = "todos-v1", THEME = "todos-theme";
-  var tasks = [], filter = "all", confirmId = null;
+  var SKEY = "todos-stats-v1";
+  var tasks = [], filter = "all", confirmId = null, stats = { goal: 3, days: {} };
 
   function load(){
     try { var raw = localStorage.getItem(KEY); tasks = raw ? JSON.parse(raw) : []; } catch(e){ tasks = []; }
     if (!Array.isArray(tasks)) tasks = [];
   }
   function save(){ try { localStorage.setItem(KEY, JSON.stringify(tasks)); } catch(e){} }
+
+  function loadStats(){
+    try { var r = localStorage.getItem(SKEY); if (r) stats = JSON.parse(r); } catch(e){}
+    if (!stats || typeof stats !== "object") stats = {};
+    if (!stats.days || typeof stats.days !== "object") stats.days = {};
+    stats.goal = Math.min(20, Math.max(1, parseInt(stats.goal, 10) || 3));
+  }
+  function saveStats(){ try { localStorage.setItem(SKEY, JSON.stringify(stats)); } catch(e){} }
+
+  function keyOf(d){
+    return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  }
+  function daysAgo(n){ var d = new Date(); d.setDate(d.getDate()-n); return d; }
+  function todayCount(){ return stats.days[keyOf(new Date())] || 0; }
+  function streak(){
+    var n = todayCount() > 0 ? 0 : 1, c = 0;
+    while ((stats.days[keyOf(daysAgo(n))] || 0) > 0) { c++; n++; }
+    return c;
+  }
+
+  function updateStats(){
+    var done = todayCount(), goal = stats.goal, hit = done >= goal;
+    document.getElementById("bar").style.strokeDashoffset = 188.5 * (1 - Math.min(1, done / goal));
+    document.getElementById("ring").className = "ring" + (hit ? " hit" : "");
+    document.getElementById("ringNum").textContent = hit ? "\u2713" : done;
+    document.getElementById("goalText").textContent = done + " of " + goal + " today";
+    document.getElementById("goalSub").textContent = hit ? "Goal reached. Nice work." : (goal - done) + " to go";
+    document.getElementById("goalNum").textContent = goal;
+    var n = streak();
+    document.getElementById("streakNum").textContent = n;
+    document.getElementById("streakLbl").textContent = "day streak";
+  }
+
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function burst(x, y, big){
+    if (reduceMotion) return;
+    var cv = document.getElementById("confetti"), ctx = cv.getContext("2d");
+    var w = cv.width = window.innerWidth, h = cv.height = window.innerHeight;
+    var cs = getComputedStyle(document.documentElement);
+    var colors = [cs.getPropertyValue("--accent"), cs.getPropertyValue("--focus"), "#FFFFFF", cs.getPropertyValue("--muted")];
+    var count = big ? 140 : 36, ps = [];
+    for (var i = 0; i < count; i++) {
+      var a = big ? Math.random() * Math.PI * 2 : -Math.PI / 2 + (Math.random() - .5) * 2.2;
+      var v = (big ? 4 : 3) + Math.random() * (big ? 8 : 5);
+      ps.push({ x: big ? w / 2 : x, y: big ? h / 2 : y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        r: 3 + Math.random() * 4, rot: Math.random() * 6, vr: (Math.random() - .5) * .4,
+        c: colors[i % colors.length].trim() || "#fff" });
+    }
+    var t0 = performance.now();
+    (function frame(now){
+      var age = now - t0;
+      ctx.clearRect(0, 0, w, h);
+      ps.forEach(function(p){
+        p.vy += .22; p.vx *= .985; p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+        ctx.save(); ctx.globalAlpha = Math.max(0, 1 - age / 1400);
+        ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.c;
+        ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore();
+      });
+      if (age < 1400) requestAnimationFrame(frame); else ctx.clearRect(0, 0, w, h);
+    })(t0);
+  }
+
+  function toggleTask(t, btn){
+    var rect = btn.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    if (!t.done) {
+      var key = keyOf(new Date()), before = todayCount();
+      t.done = true; t.doneKey = key;
+      stats.days[key] = before + 1;
+      saveStats(); save(); render();
+      var reached = before < stats.goal && before + 1 >= stats.goal;
+      var allDone = tasks.every(function(x){ return x.done; });
+      burst(x, y, reached || allDone);
+    } else {
+      t.done = false;
+      var k = t.doneKey;
+      if (k && stats.days[k] > 0) stats.days[k]--;
+      delete t.doneKey;
+      saveStats(); save(); render();
+    }
+  }
 
   function el(tag, cls, text){
     var e = document.createElement(tag);
@@ -102,6 +219,7 @@ li.done .name{color:var(--muted);text-decoration:line-through;font-weight:400}
     list.innerHTML = "";
     var open = tasks.filter(function(t){ return !t.done; }).length;
     var doneCount = tasks.length - open;
+    updateStats();
     document.getElementById("summary").textContent = tasks.length
       ? open + (open === 1 ? " task left" : " tasks left")
       : "Nothing to do yet";
@@ -140,7 +258,7 @@ li.done .name{color:var(--muted);text-decoration:line-through;font-weight:400}
       check.type = "button";
       check.setAttribute("aria-pressed", t.done);
       check.setAttribute("aria-label", "Mark " + t.name + " as done");
-      check.onclick = function(){ t.done = !t.done; save(); render(); };
+      check.onclick = function(){ toggleTask(t, check); };
       li.appendChild(check);
       li.appendChild(el("div","name",t.name));
 
@@ -185,7 +303,10 @@ li.done .name{color:var(--muted);text-decoration:line-through;font-weight:400}
 
   try { var t = localStorage.getItem(THEME); if (t) document.documentElement.setAttribute("data-theme", t); } catch(e){}
 
-  load(); render();
+  document.getElementById("goalDown").addEventListener("click", function(){ stats.goal = Math.max(1, stats.goal - 1); saveStats(); updateStats(); });
+  document.getElementById("goalUp").addEventListener("click", function(){ stats.goal = Math.min(20, stats.goal + 1); saveStats(); updateStats(); });
+
+  load(); loadStats(); render();
 })();
 </script>
 <script>
